@@ -1,0 +1,72 @@
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg15
+    container_name: pricing_postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pricing_db}
+      POSTGRES_USER: ${POSTGRES_USER:-pricing_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pricing_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      - ./database/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pricing_user}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pricing_net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pricing_backend
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-pricing_db}
+      POSTGRES_USER: ${POSTGRES_USER:-pricing_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pricing_password}
+      JWT_SECRET: ${JWT_SECRET:-changeme32chars_minimum_length_ok}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3001}
+      N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-changeme}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pricing_net
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        API_INTERNAL_URL: ${API_INTERNAL_URL:-http://backend:3000}
+    container_name: pricing_frontend
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+      API_INTERNAL_URL: ${API_INTERNAL_URL:-http://backend:3000}
+    ports:
+      - "3001:3001"
+    depends_on:
+      - backend
+    networks:
+      - pricing_net
+    restart: unless-stopped
+
+
+volumes:
+  postgres_data:
+
+networks:
+  pricing_net:
+    driver: bridge
